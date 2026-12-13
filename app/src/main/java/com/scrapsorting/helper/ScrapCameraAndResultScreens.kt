@@ -1,10 +1,16 @@
 package com.scrapsorting.helper
 
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import android.media.ExifInterface
+import android.net.Uri
 import android.speech.tts.TextToSpeech
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.FileProvider
+import java.io.File
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -92,12 +98,17 @@ fun ScrapCameraScreen(
     onDemoPresetSelected: (DemoScanPreset) -> Unit
 ) {
     val context = LocalContext.current
+    var pendingPhotoFile by remember { mutableStateOf<File?>(null) }
 
     val cameraLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.TakePicturePreview()
-    ) { bitmap ->
-        if (bitmap != null) {
-            onBitmapCaptured(bitmap)
+        contract = ActivityResultContracts.TakePicture()
+    ) { success ->
+        val file = pendingPhotoFile
+        if (success && file != null && file.exists()) {
+            val bmp = decodeOrientedBitmapFromFile(file, maxDimension = 1280)
+            if (bmp != null) {
+                onBitmapCaptured(bmp)
+            }
         }
     }
 
@@ -105,14 +116,8 @@ fun ScrapCameraScreen(
         contract = ActivityResultContracts.GetContent()
     ) { uri ->
         if (uri != null) {
-            try {
-                context.contentResolver.openInputStream(uri)?.use { stream ->
-                    val bmp = BitmapFactory.decodeStream(stream)
-                    if (bmp != null) onBitmapCaptured(bmp)
-                }
-            } catch (_: Exception) {
-                // Ignore unreadable image
-            }
+            val bmp = decodeOrientedBitmapFromUri(context, uri, maxDimension = 1280)
+            if (bmp != null) onBitmapCaptured(bmp)
         }
     }
 
@@ -286,7 +291,21 @@ fun ScrapCameraScreen(
                         .padding(6.dp)
                         .clip(CircleShape)
                         .background(ScrapColors.DangerRed)
-                        .clickable { cameraLauncher.launch(null) },
+                        .clickable {
+                            try {
+                                val dir = File(context.cacheDir, "camera_captures").apply { mkdirs() }
+                                val photoFile = File(dir, "scrap_${System.currentTimeMillis()}.jpg")
+                                pendingPhotoFile = photoFile
+                                val uri = FileProvider.getUriForFile(
+                                    context,
+                                    "${context.packageName}.fileprovider",
+                                    photoFile
+                                )
+                                cameraLauncher.launch(uri)
+                            } catch (_: Exception) {
+                                // Ignore camera launch errors
+                            }
+                        },
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
@@ -921,4 +940,59 @@ fun ScrapPhotoNotClearScreen(
             }
         )
     }
+}
+
+private fun decodeOrientedBitmapFromFile(file: File, maxDimension: Int): Bitmap? {
+    return try {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.absolutePath, bounds)
+        val sampleSize = computeInSampleSize(bounds.outWidth, bounds.outHeight, maxDimension)
+        val opts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+        val raw = BitmapFactory.decodeFile(file.absolutePath, opts) ?: return null
+        val exif = ExifInterface(file.absolutePath)
+        applyExifOrientation(raw, exif.getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL))
+    } catch (_: Exception) {
+        null
+    }
+}
+
+private fun decodeOrientedBitmapFromUri(context: Context, uri: Uri, maxDimension: Int): Bitmap? {
+    return try {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+        val sampleSize = computeInSampleSize(bounds.outWidth, bounds.outHeight, maxDimension)
+        val opts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+        val raw = context.contentResolver.openInputStream(uri)?.use {
+            BitmapFactory.decodeStream(it, null, opts)
+        } ?: return null
+        val orientation = context.contentResolver.openInputStream(uri)?.use {
+            ExifInterface(it).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
+        } ?: ExifInterface.ORIENTATION_NORMAL
+        applyExifOrientation(raw, orientation)
+    } catch (_: Exception) {
+        null
+    }
+}
+
+private fun computeInSampleSize(width: Int, height: Int, maxDim: Int): Int {
+    var sample = 1
+    var w = width
+    var h = height
+    while (w / 2 >= maxDim || h / 2 >= maxDim) {
+        sample *= 2
+        w /= 2
+        h /= 2
+    }
+    return sample
+}
+
+private fun applyExifOrientation(bitmap: Bitmap, orientation: Int): Bitmap {
+    val degrees = when (orientation) {
+        ExifInterface.ORIENTATION_ROTATE_90 -> 90f
+        ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+        ExifInterface.ORIENTATION_ROTATE_270 -> 270f
+        else -> return bitmap
+    }
+    val matrix = Matrix().apply { postRotate(degrees) }
+    return Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
 }

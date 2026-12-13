@@ -2,6 +2,10 @@ package com.scrapsorting.helper
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color as AndroidColor
+import android.graphics.Paint
+import android.graphics.RectF
 import android.util.Log
 import org.tensorflow.lite.Interpreter
 import java.io.FileInputStream
@@ -23,7 +27,7 @@ class ScrapTfliteDetector(
     context: Context,
     private val modelAssetName: String = "scrap_detector.tflite",
     private val labelsAssetName: String = "labels.txt",
-    private val confidenceThreshold: Float = 0.30f,
+    private val confidenceThreshold: Float = 0.22f,
     private val iouThreshold: Float = 0.45f,
     private val maxDetections: Int = 10
 ) : AutoCloseable {
@@ -84,8 +88,8 @@ class ScrapTfliteDetector(
         }
 
         return try {
-            val resized = Bitmap.createScaledBitmap(bitmap, inputWidth, inputHeight, true)
-            val inputBuffer = bitmapToFloatBuffer(resized)
+            val letterboxed = createLetterboxedBitmap(bitmap, inputWidth, inputHeight)
+            val inputBuffer = bitmapToFloatBuffer(letterboxed.bitmap)
 
             val outputShape = tflite.getOutputTensor(0).shape()
             val dim1 = outputShape[1]
@@ -94,7 +98,7 @@ class ScrapTfliteDetector(
 
             tflite.run(inputBuffer, outputArray)
 
-            val rawDetections = parseYoloOutput(outputArray[0], dim1, dim2)
+            val rawDetections = parseYoloOutput(outputArray[0], dim1, dim2, letterboxed)
             val finalItems = applyNms(rawDetections).take(maxDetections)
 
             if (finalItems.isEmpty()) {
@@ -155,12 +159,46 @@ class ScrapTfliteDetector(
         return buffer
     }
 
+    private data class LetterboxResult(
+        val bitmap: Bitmap,
+        val padLeftFrac: Float,
+        val padTopFrac: Float,
+        val contentWidthFrac: Float,
+        val contentHeightFrac: Float
+    )
+
+    /**
+     * Exact YOLO letterbox preprocessing: preserves aspect ratio and pads with RGB(114,114,114).
+     */
+    private fun createLetterboxedBitmap(src: Bitmap, targetW: Int, targetH: Int): LetterboxResult {
+        val scale = min(targetW.toFloat() / src.width, targetH.toFloat() / src.height)
+        val scaledW = src.width * scale
+        val scaledH = src.height * scale
+        val padLeft = (targetW - scaledW) / 2f
+        val padTop = (targetH - scaledH) / 2f
+
+        val output = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(output)
+        canvas.drawColor(AndroidColor.rgb(114, 114, 114))
+        val paint = Paint(Paint.FILTER_BITMAP_FLAG)
+        canvas.drawBitmap(src, null, RectF(padLeft, padTop, padLeft + scaledW, padTop + scaledH), paint)
+
+        return LetterboxResult(
+            bitmap = output,
+            padLeftFrac = padLeft / targetW.toFloat(),
+            padTopFrac = padTop / targetH.toFloat(),
+            contentWidthFrac = scaledW / targetW.toFloat(),
+            contentHeightFrac = scaledH / targetH.toFloat()
+        )
+    }
+
     private fun parseYoloOutput(
         output: Array<FloatArray>,
         dim1: Int,
-        dim2: Int
+        dim2: Int,
+        letterbox: LetterboxResult
     ): List<DetectedScrapItem> {
-        // Standard YOLOv8 TFLite layout is [channels=4+numClasses, anchors=8400] (dim1 < dim2).
+        // Standard YOLOv8/YOLO11 TFLite layout is [channels=4+numClasses, anchors=8400] (dim1 < dim2).
         // Also handle transposed [anchors=8400, channels=4+numClasses] if dim1 > dim2.
         val channelsFirst = dim1 < dim2
         val numChannels = if (channelsFirst) dim1 else dim2
@@ -199,10 +237,16 @@ class ScrapTfliteDetector(
                 h /= inputHeight.toFloat()
             }
 
-            val left = (cx - w / 2f).coerceIn(0f, 1f)
-            val top = (cy - h / 2f).coerceIn(0f, 1f)
-            val right = (cx + w / 2f).coerceIn(0f, 1f)
-            val bottom = (cy + h / 2f).coerceIn(0f, 1f)
+            // Un-pad letterbox coordinates back to original image [0..1] space
+            val rawLeft = cx - w / 2f
+            val rawTop = cy - h / 2f
+            val rawRight = cx + w / 2f
+            val rawBottom = cy + h / 2f
+
+            val left = ((rawLeft - letterbox.padLeftFrac) / letterbox.contentWidthFrac).coerceIn(0f, 1f)
+            val top = ((rawTop - letterbox.padTopFrac) / letterbox.contentHeightFrac).coerceIn(0f, 1f)
+            val right = ((rawRight - letterbox.padLeftFrac) / letterbox.contentWidthFrac).coerceIn(0f, 1f)
+            val bottom = ((rawBottom - letterbox.padTopFrac) / letterbox.contentHeightFrac).coerceIn(0f, 1f)
 
             if (right - left < 0.02f || bottom - top < 0.02f) continue
 
@@ -248,15 +292,23 @@ class ScrapTfliteDetector(
     private fun mapLabelToScrapMaterial(rawLabel: String): ScrapMaterial? {
         val key = rawLabel.trim().lowercase()
         return when {
-            key.contains("battery") -> ScrapMaterial.BATTERY
+            // Dangerous items first
+            key.contains("battery") || key.contains("electronics") || key.contains("e-waste") -> ScrapMaterial.BATTERY
             key.contains("broken") && key.contains("glass") -> ScrapMaterial.BROKEN_GLASS
-            key.contains("chemical") || key.contains("pesticide") || key.contains("spray") -> ScrapMaterial.CHEMICAL_BOTTLE
+            key.contains("chemical") || key.contains("aerosol") || key.contains("pesticide") || key.contains("spray") -> ScrapMaterial.CHEMICAL_BOTTLE
             key.contains("medical") || key.contains("syringe") || key.contains("biological") || key.contains("bio") -> ScrapMaterial.MEDICAL_WASTE
-            key.contains("metal") || key.contains("can") || key.contains("tin") -> ScrapMaterial.METAL
-            key.contains("cardboard") || key.contains("carton") -> ScrapMaterial.CARDBOARD
-            key.contains("paper") -> ScrapMaterial.PAPER
-            key.contains("plastic") -> ScrapMaterial.PLASTIC
-            key.contains("glass") -> ScrapMaterial.GLASS
+
+            // Recyclable materials (supports both 12-class and 42-class granular taxonomies)
+            key.contains("metal") || key.contains("aluminum") || key.contains("aluminium") ||
+                key.contains("foil") || key.contains("iron") || key.contains("tin") ||
+                (key.contains("can") && !key.contains("plastic")) -> ScrapMaterial.METAL
+            key.contains("cardboard") || key.contains("carton") || key.contains("papier") ||
+                key.contains("tetra") -> ScrapMaterial.CARDBOARD
+            key.contains("paper") || key.contains("cellulose") || key.contains("printing") ||
+                key.contains("postal") -> ScrapMaterial.PAPER
+            key.contains("plastic") || key.contains("milk bottle") || key.contains("stretch film") ||
+                key.contains("disposable tableware") || key.contains("pet") || key.contains("hdpe") -> ScrapMaterial.PLASTIC
+            key.contains("glass") || key.contains("ceramic") -> ScrapMaterial.GLASS
             else -> null
         }
     }
