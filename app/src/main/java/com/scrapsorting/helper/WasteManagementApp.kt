@@ -1,5 +1,6 @@
 package com.scrapsorting.helper
 
+import android.content.Context
 import android.graphics.Bitmap
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -13,6 +14,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -36,6 +38,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private object ScrapRoutes {
+    const val SPLASH = "scrap_splash"
     const val AUTH = "scrap_auth"
     const val HOME = "scrap_home"
     const val CAMERA = "scrap_camera"
@@ -56,9 +59,19 @@ fun WasteManagementApp() {
         val scope = rememberCoroutineScope()
         val navController = rememberNavController()
 
-        val detector = remember(context) { ScrapTfliteDetector(context) }
-        DisposableEffect(detector) {
-            onDispose { detector.close() }
+        val hybridAnalyzer = remember(context) { HybridScrapAnalyzer(context) }
+        val localDb = remember(context) { ScrapLocalDatabase(context) }
+        DisposableEffect(hybridAnalyzer, localDb) {
+            onDispose {
+                hybridAnalyzer.close()
+                localDb.close()
+            }
+        }
+        // Pre-warm offline TFLite fallback model off the UI thread
+        LaunchedEffect(hybridAnalyzer) {
+            withContext(Dispatchers.IO) {
+                hybridAnalyzer.prewarmOfflineModel()
+            }
         }
         var isAnalyzing by remember { mutableStateOf(false) }
 
@@ -85,12 +98,59 @@ fun WasteManagementApp() {
                 }
             )
         }
-        var language by remember { mutableStateOf(ScrapLanguage.ENGLISH) }
+        val prefs = remember(context) {
+            context.getSharedPreferences("scrap_helper_prefs", Context.MODE_PRIVATE)
+        }
+        var language by remember {
+            val savedCode = prefs.getString("selected_language", ScrapLanguage.ENGLISH.name)
+            val initial = ScrapLanguage.entries.firstOrNull { it.name == savedCode } ?: ScrapLanguage.ENGLISH
+            mutableStateOf(initial)
+        }
+        fun updateLanguage(newLang: ScrapLanguage) {
+            language = newLang
+            prefs.edit().putString("selected_language", newLang.name).apply()
+        }
         var latestScan by remember { mutableStateOf<ScanAnalysisResult?>(null) }
 
         val savedRecords = remember {
             mutableStateListOf<ScrapRecord>().apply {
-                addAll(ScrapDemoAnalyzer.initialSampleRecords())
+                val persisted = try {
+                    localDb.loadAllRecords()
+                } catch (_: Exception) {
+                    emptyList()
+                }
+                if (persisted.isNotEmpty()) {
+                    addAll(persisted)
+                } else {
+                    val defaults = ScrapDemoAnalyzer.initialSampleRecords()
+                    addAll(defaults)
+                    defaults.forEach { runCatching { localDb.insertRecord(it) } }
+                }
+            }
+        }
+
+        fun persistFeedbackToFirebaseIfSignedIn(feedback: DetectionFeedbackRecord) {
+            if (worker.isGuest || worker.uid.isBlank()) return
+            try {
+                val payload = mapOf(
+                    "workerUid" to worker.uid,
+                    "originalMaterial" to feedback.originalMaterial,
+                    "originalSubLabel" to feedback.originalSubLabel,
+                    "originalConfidence" to feedback.originalConfidence,
+                    "correctedMaterial" to feedback.correctedMaterial.name,
+                    "boxLeft" to feedback.box.left,
+                    "boxTop" to feedback.box.top,
+                    "boxRight" to feedback.box.right,
+                    "boxBottom" to feedback.box.bottom,
+                    "isHighPriority" to feedback.isHighPriority,
+                    "createdAtMillis" to feedback.createdAtMillis
+                )
+                FirebaseFirestore.getInstance()
+                    .collection("detection_feedback")
+                    .document(feedback.id)
+                    .set(payload)
+            } catch (_: Exception) {
+                // Local SQLite queue retains correction offline
             }
         }
 
@@ -128,12 +188,8 @@ fun WasteManagementApp() {
             if (isAnalyzing) return
             isAnalyzing = true
             scope.launch {
-                val analysis = withContext(Dispatchers.Default) {
-                    if (detector.isReady) {
-                        detector.analyze(bitmap)
-                    } else {
-                        ScrapDemoAnalyzer.analyzeRealPhotoDemo(bitmap)
-                    }
+                val analysis = withContext(Dispatchers.IO) {
+                    hybridAnalyzer.analyze(bitmap)
                 }
                 isAnalyzing = false
                 openScanResult(analysis)
@@ -143,12 +199,24 @@ fun WasteManagementApp() {
         Box(modifier = Modifier.fillMaxSize()) {
         NavHost(
             navController = navController,
-            startDestination = if (existingUser != null) ScrapRoutes.HOME else ScrapRoutes.AUTH
+            startDestination = ScrapRoutes.SPLASH
         ) {
+            composable(ScrapRoutes.SPLASH) {
+                ScrapSplashScreen(
+                    language = language,
+                    onSplashFinished = {
+                        val nextRoute = if (existingUser != null) ScrapRoutes.HOME else ScrapRoutes.AUTH
+                        navController.navigate(nextRoute) {
+                            popUpTo(ScrapRoutes.SPLASH) { inclusive = true }
+                        }
+                    }
+                )
+            }
+
             composable(ScrapRoutes.AUTH) {
                 ScrapAuthScreen(
                     language = language,
-                    onLanguageChange = { language = it },
+                    onLanguageChange = { updateLanguage(it) },
                     onAuthenticated = { profile ->
                         worker = profile
                         navController.navigate(ScrapRoutes.HOME) {
@@ -162,7 +230,7 @@ fun WasteManagementApp() {
                 ScrapHomeScreen(
                     worker = worker,
                     language = language,
-                    onLanguageChange = { language = it },
+                    onLanguageChange = { updateLanguage(it) },
                     records = savedRecords,
                     onOpenCamera = { navController.navigate(ScrapRoutes.CAMERA) },
                     onGalleryBitmapSelected = { bitmap ->
@@ -185,6 +253,7 @@ fun WasteManagementApp() {
 
             composable(ScrapRoutes.CAMERA) {
                 ScrapCameraScreen(
+                    language = language,
                     onBack = { navController.popBackStack() },
                     onBitmapCaptured = { bitmap ->
                         analyzeRealPhoto(bitmap)
@@ -207,7 +276,33 @@ fun WasteManagementApp() {
                     },
                     onSaveRecords = { newItems ->
                         savedRecords.addAll(0, newItems)
-                        newItems.forEach { persistRecordToFirebaseIfSignedIn(it) }
+                        newItems.forEach { rec ->
+                            runCatching { localDb.insertRecord(rec) }
+                            persistRecordToFirebaseIfSignedIn(rec)
+                        }
+                    },
+                    onReportWrongDetection = { wrongItem, correctedMaterial ->
+                        scope.launch(Dispatchers.IO) {
+                            val fb = localDb.saveFeedbackCorrection(
+                                bitmap = current.bitmap,
+                                originalItem = wrongItem,
+                                correctedMaterial = correctedMaterial
+                            )
+                            persistFeedbackToFirebaseIfSignedIn(fb)
+                        }
+                        // Immediately reflect the worker's correction in the UI
+                        latestScan = current.copy(
+                            items = current.items.map { item ->
+                                if (item.id == wrongItem.id) {
+                                    item.copy(
+                                        material = correctedMaterial,
+                                        subLabel = "Corrected by worker"
+                                    )
+                                } else {
+                                    item
+                                }
+                            }
+                        )
                     }
                 )
             }
@@ -215,12 +310,14 @@ fun WasteManagementApp() {
             composable(ScrapRoutes.NOT_CLEAR) {
                 ScrapPhotoNotClearScreen(
                     result = latestScan,
+                    language = language,
                     onBack = { navController.popBackStack() },
                     onRetakePhoto = {
                         navController.popBackStack(ScrapRoutes.CAMERA, inclusive = false)
                     },
                     onManualItemSaved = { record ->
                         savedRecords.add(0, record)
+                        runCatching { localDb.insertRecord(record) }
                         persistRecordToFirebaseIfSignedIn(record)
                         navController.navigate(ScrapRoutes.RECORDS) {
                             popUpTo(ScrapRoutes.HOME) { inclusive = false }
@@ -236,16 +333,19 @@ fun WasteManagementApp() {
                     onBack = { navController.popBackStack() },
                     onAddRecord = { record ->
                         savedRecords.add(0, record)
+                        runCatching { localDb.insertRecord(record) }
                         persistRecordToFirebaseIfSignedIn(record)
                     },
                     onDeleteRecord = { id ->
                         savedRecords.removeAll { it.id == id }
+                        runCatching { localDb.deleteRecord(id) }
                     }
                 )
             }
 
             composable(ScrapRoutes.GUIDE) {
                 ScrapHowToUseScreen(
+                    language = language,
                     onBack = { navController.popBackStack() }
                 )
             }
@@ -269,7 +369,7 @@ fun WasteManagementApp() {
                         ) {
                             CircularProgressIndicator(color = ScrapColors.ForestPrimary)
                             Text(
-                                text = "Scanning scrap photo...",
+                                text = ScrapStrings.of(language).scanningOverlay,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 15.sp,
                                 color = ScrapColors.InkDark

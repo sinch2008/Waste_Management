@@ -129,11 +129,19 @@ data class NormalizedBox(
     val bottom: Float
 )
 
+enum class ScanEngineSource {
+    CLOUD_AI,
+    OFFLINE_MODEL,
+    DEMO
+}
+
 data class DetectedScrapItem(
     val id: String = UUID.randomUUID().toString(),
     val material: ScrapMaterial,
     val confidence: Float, // 0f..1f
-    val box: NormalizedBox
+    val box: NormalizedBox,
+    val subLabel: String? = null,
+    val shortTip: String? = null
 ) {
     val isDangerous: Boolean get() = material.isDangerous
     val confidencePercent: Int get() = (confidence * 100).toInt().coerceIn(0, 100)
@@ -144,7 +152,8 @@ data class ScanAnalysisResult(
     val isUnclear: Boolean,
     val unclearReason: String? = null,
     val items: List<DetectedScrapItem> = emptyList(),
-    val capturedAt: String = currentFormattedTime()
+    val capturedAt: String = currentFormattedTime(),
+    val engineSource: ScanEngineSource = ScanEngineSource.DEMO
 ) {
     val dangerousItems: List<DetectedScrapItem> get() = items.filter { it.isDangerous }
     val hasDanger: Boolean get() = dangerousItems.isNotEmpty()

@@ -66,6 +66,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -93,11 +94,13 @@ import java.util.Locale
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ScrapCameraScreen(
+    language: ScrapLanguage = ScrapLanguage.ENGLISH,
     onBack: () -> Unit,
     onBitmapCaptured: (Bitmap) -> Unit,
     onDemoPresetSelected: (DemoScanPreset) -> Unit
 ) {
     val context = LocalContext.current
+    val s = ScrapStrings.of(language)
     var pendingPhotoFile by remember { mutableStateOf<File?>(null) }
 
     val cameraLauncher = rememberLauncherForActivityResult(
@@ -137,7 +140,7 @@ fun ScrapCameraScreen(
                 },
                 title = {
                     Text(
-                        text = "Camera — Scan Scrap Pile",
+                        text = s.cameraTitle,
                         fontWeight = FontWeight.Bold,
                         fontSize = 18.sp
                     )
@@ -198,14 +201,14 @@ fun ScrapCameraScreen(
                     )
                     Spacer(modifier = Modifier.height(12.dp))
                     Text(
-                        text = "Camera View of Scrap Pile",
+                        text = s.cameraViewTitle,
                         color = Color.White,
                         fontWeight = FontWeight.SemiBold,
                         fontSize = 17.sp
                     )
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
-                        text = "Keep the scrap pile inside the frame.\nUse good light. Keep the phone steady.",
+                        text = s.cameraViewHint,
                         color = Color.White.copy(alpha = 0.72f),
                         textAlign = TextAlign.Center,
                         fontSize = 13.sp,
@@ -227,7 +230,7 @@ fun ScrapCameraScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
-                        text = "Demo Mode (Test UI before Colab AI is connected):",
+                        text = s.demoModeLabel,
                         color = Color.White.copy(alpha = 0.8f),
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Medium
@@ -237,19 +240,19 @@ fun ScrapCameraScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         DemoPresetChip(
-                            label = "Mixed + Danger",
+                            label = s.demoMixedDanger,
                             accent = ScrapColors.DangerRed,
                             modifier = Modifier.weight(1f),
                             onClick = { onDemoPresetSelected(DemoScanPreset.MIXED_WITH_DANGER) }
                         )
                         DemoPresetChip(
-                            label = "Recyclables",
+                            label = s.demoRecyclables,
                             accent = ScrapColors.ForestPrimary,
                             modifier = Modifier.weight(1f),
                             onClick = { onDemoPresetSelected(DemoScanPreset.CLEAN_RECYCLABLES) }
                         )
                         DemoPresetChip(
-                            label = "Not Clear",
+                            label = s.demoNotClear,
                             accent = ScrapColors.CautionAmber,
                             modifier = Modifier.weight(1f),
                             onClick = { onDemoPresetSelected(DemoScanPreset.UNCLEAR_PHOTO) }
@@ -322,7 +325,7 @@ fun ScrapCameraScreen(
 
             Spacer(modifier = Modifier.height(8.dp))
             Text(
-                text = "Tap the red button to capture",
+                text = s.tapRedButtonHint,
                 color = Color.White.copy(alpha = 0.72f),
                 fontSize = 13.sp
             )
@@ -368,18 +371,38 @@ fun ScrapResultScreen(
     language: ScrapLanguage,
     onBack: () -> Unit,
     onRetake: () -> Unit,
-    onSaveRecords: (List<ScrapRecord>) -> Unit
+    onSaveRecords: (List<ScrapRecord>) -> Unit,
+    onReportWrongDetection: (DetectedScrapItem, ScrapMaterial) -> Unit = { _, _ -> }
 ) {
     val context = LocalContext.current
+    val s = ScrapStrings.of(language)
     var savedBannerVisible by remember { mutableStateOf(false) }
+    var itemBeingCorrected by remember { mutableStateOf<DetectedScrapItem?>(null) }
+    var feedbackSavedMessage by remember { mutableStateOf<String?>(null) }
 
     // Android Text-to-Speech for Kannada / Hindi / English Voice Alerts
     var ttsEngine by remember { mutableStateOf<TextToSpeech?>(null) }
+    var ttsReady by remember { mutableStateOf(false) }
+
+    fun applyTtsLocale(engine: TextToSpeech?, lang: ScrapLanguage) {
+        if (engine == null) return
+        val primary = Locale.forLanguageTag(lang.ttsLocaleTag)
+        val resPrimary = engine.setLanguage(primary)
+        if (resPrimary == TextToSpeech.LANG_MISSING_DATA || resPrimary == TextToSpeech.LANG_NOT_SUPPORTED) {
+            val baseOnly = Locale(primary.language)
+            val resBase = engine.setLanguage(baseOnly)
+            if (resBase == TextToSpeech.LANG_MISSING_DATA || resBase == TextToSpeech.LANG_NOT_SUPPORTED) {
+                engine.setLanguage(Locale.forLanguageTag("en-IN"))
+            }
+        }
+    }
+
     DisposableEffect(context) {
         var engine: TextToSpeech? = null
         engine = TextToSpeech(context) { status ->
             if (status == TextToSpeech.SUCCESS) {
-                engine?.language = Locale.forLanguageTag(language.ttsLocaleTag)
+                ttsReady = true
+                applyTtsLocale(engine, language)
             }
         }
         ttsEngine = engine
@@ -389,9 +412,15 @@ fun ScrapResultScreen(
         }
     }
 
+    LaunchedEffect(language, ttsReady) {
+        if (ttsReady) {
+            applyTtsLocale(ttsEngine, language)
+        }
+    }
+
     fun speakAlert() {
         val text = ScrapVoiceAlerts.buildSpeechText(result, language)
-        ttsEngine?.language = Locale.forLanguageTag(language.ttsLocaleTag)
+        applyTtsLocale(ttsEngine, language)
         ttsEngine?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "scrap-alert")
     }
 
@@ -412,7 +441,7 @@ fun ScrapResultScreen(
                 },
                 title = {
                     Text(
-                        text = "Scan Result",
+                        text = s.scanResultTitle,
                         fontWeight = FontWeight.Bold
                     )
                 },
@@ -435,7 +464,7 @@ fun ScrapResultScreen(
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = "Speak (${language.shortCode})",
+                                text = s.speakLabel(language.shortCode),
                                 color = Color.White,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold
@@ -576,14 +605,14 @@ fun ScrapResultScreen(
                         Spacer(modifier = Modifier.width(12.dp))
                         Column {
                             Text(
-                                text = "WARNING: ${result.dangerousItems.size} possible dangerous item(s)!",
+                                text = s.dangerWarningTitle(result.dangerousItems.size),
                                 color = ScrapColors.DangerRedDark,
                                 fontWeight = FontWeight.ExtraBold,
                                 fontSize = 15.sp
                             )
                             Spacer(modifier = Modifier.height(2.dp))
                             Text(
-                                text = "Do not touch with bare hands. Separate safely and hand over to an authorised handler.",
+                                text = s.dangerWarningBody,
                                 color = ScrapColors.DangerRedDark,
                                 fontSize = 13.sp,
                                 lineHeight = 18.sp
@@ -604,11 +633,19 @@ fun ScrapResultScreen(
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Text(
-                        text = "Detected Items (${result.items.size}) & Bin Guide",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = ScrapColors.InkDark
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = s.detectedItemsHeader(result.items.size),
+                            style = MaterialTheme.typography.titleMedium,
+                            color = ScrapColors.InkDark,
+                            modifier = Modifier.weight(1f)
+                        )
+                        EngineSourceBadge(source = result.engineSource)
+                    }
 
                     result.items.forEach { item ->
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -632,12 +669,29 @@ fun ScrapResultScreen(
                                         fontSize = 14.sp
                                     )
                                 }
-                                Text(
-                                    text = "${item.confidencePercent}%",
-                                    fontWeight = FontWeight.Bold,
-                                    color = item.material.boxColor,
-                                    fontSize = 14.sp
-                                )
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        text = "${item.confidencePercent}%",
+                                        fontWeight = FontWeight.Bold,
+                                        color = item.material.boxColor,
+                                        fontSize = 14.sp
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Surface(
+                                        onClick = { itemBeingCorrected = item },
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = ScrapColors.MintSurface,
+                                        border = BorderStroke(1.dp, ScrapColors.BorderSoft)
+                                    ) {
+                                        Text(
+                                            text = s.fixButton,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = ScrapColors.ForestDark,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                        )
+                                    }
+                                }
                             }
 
                             LinearProgressIndicator(
@@ -650,11 +704,25 @@ fun ScrapResultScreen(
                                 trackColor = item.material.boxColor.copy(alpha = 0.14f)
                             )
 
+                            val localizedBin = ScrapStrings.localizedBinName(item.material, language)
+                            val binGuideText = if (!item.subLabel.isNullOrBlank()) {
+                                "${item.subLabel} → $localizedBin"
+                            } else {
+                                "→ $localizedBin"
+                            }
                             Text(
-                                text = "→ ${item.material.binNameEn}",
+                                text = binGuideText,
                                 fontSize = 12.sp,
                                 color = ScrapColors.InkMuted
                             )
+                            if (!item.shortTip.isNullOrBlank()) {
+                                Text(
+                                    text = item.shortTip,
+                                    fontSize = 12.sp,
+                                    color = if (item.isDangerous) ScrapColors.DangerRedDark else ScrapColors.ForestDark,
+                                    lineHeight = 16.sp
+                                )
+                            }
                         }
                     }
                 }
@@ -662,13 +730,30 @@ fun ScrapResultScreen(
 
             // Safety reminder — never says "safe"
             Text(
-                text = "Note: AI can make mistakes on dirty or overlapping scrap. Never shows \"safe\" — the worker always decides.",
+                text = s.aiMistakeNote,
                 style = MaterialTheme.typography.bodyMedium,
                 color = ScrapColors.InkMuted,
                 fontSize = 12.sp,
                 textAlign = TextAlign.Center,
                 modifier = Modifier.fillMaxWidth()
             )
+
+            if (feedbackSavedMessage != null) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    color = ScrapColors.CautionBg,
+                    border = BorderStroke(1.dp, ScrapColors.CautionAmber)
+                ) {
+                    Text(
+                        text = feedbackSavedMessage.orEmpty(),
+                        color = ScrapColors.InkDark,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.padding(12.dp)
+                    )
+                }
+            }
 
             if (savedBannerVisible) {
                 Surface(
@@ -687,7 +772,7 @@ fun ScrapResultScreen(
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = "Saved ${result.items.size} item(s) to Saved Records!",
+                            text = s.savedItemsBanner(result.items.size),
                             color = ScrapColors.ForestDark,
                             fontWeight = FontWeight.SemiBold
                         )
@@ -710,7 +795,7 @@ fun ScrapResultScreen(
                 ) {
                     Icon(Icons.Default.Refresh, contentDescription = null, tint = ScrapColors.ForestPrimary)
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text("Retake", color = ScrapColors.ForestPrimary, fontWeight = FontWeight.Bold)
+                    Text(s.retakeButton, color = ScrapColors.ForestPrimary, fontWeight = FontWeight.Bold)
                 }
 
                 Button(
@@ -720,9 +805,9 @@ fun ScrapResultScreen(
                                 material = item.material,
                                 timeLabel = result.capturedAt,
                                 statusText = if (item.isDangerous) {
-                                    "Give to person in charge"
+                                    s.statusGiveToInCharge
                                 } else {
-                                    "Sorted ✓"
+                                    s.statusSorted
                                 }
                             )
                         }
@@ -738,12 +823,65 @@ fun ScrapResultScreen(
                 ) {
                     Icon(Icons.Default.Save, contentDescription = null)
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text(if (savedBannerVisible) "Saved ✓" else "Save", fontWeight = FontWeight.Bold)
+                    Text(if (savedBannerVisible) s.savedButton else s.saveButton, fontWeight = FontWeight.Bold)
                 }
             }
 
             Spacer(modifier = Modifier.height(10.dp))
         }
+    }
+
+    val targetItem = itemBeingCorrected
+    if (targetItem != null) {
+        AlertDialog(
+            onDismissRequest = { itemBeingCorrected = null },
+            title = {
+                Text(
+                    text = s.reportWrongTitle,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = s.reportWrongSubtitle(targetItem.material.localizedName(language), targetItem.confidencePercent),
+                        fontSize = 13.sp,
+                        color = ScrapColors.InkMuted
+                    )
+                    ScrapMaterial.entries.forEach { material ->
+                        Surface(
+                            onClick = {
+                                onReportWrongDetection(targetItem, material)
+                                feedbackSavedMessage = s.correctionSavedMsg(
+                                    targetItem.material.localizedName(language),
+                                    material.localizedName(language)
+                                )
+                                itemBeingCorrected = null
+                            },
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (material.isDangerous) ScrapColors.DangerBg else ScrapColors.MintSurface,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = (if (material.isDangerous) "⚠ " else "• ") + material.localizedName(language),
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (material.isDangerous) ScrapColors.DangerRedDark else ScrapColors.InkDark
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { itemBeingCorrected = null }) {
+                    Text(s.cancel)
+                }
+            }
+        )
     }
 }
 
@@ -754,10 +892,12 @@ fun ScrapResultScreen(
 @Composable
 fun ScrapPhotoNotClearScreen(
     result: ScanAnalysisResult?,
+    language: ScrapLanguage = ScrapLanguage.ENGLISH,
     onBack: () -> Unit,
     onRetakePhoto: () -> Unit,
     onManualItemSaved: (ScrapRecord) -> Unit
 ) {
+    val s = ScrapStrings.of(language)
     var showManualDialog by remember { mutableStateOf(false) }
 
     Scaffold(
@@ -774,7 +914,7 @@ fun ScrapPhotoNotClearScreen(
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                     }
                 },
-                title = { Text("Result", fontWeight = FontWeight.Bold) }
+                title = { Text(s.unclearTitle, fontWeight = FontWeight.Bold) }
             )
         }
     ) { innerPadding ->
@@ -824,10 +964,14 @@ fun ScrapPhotoNotClearScreen(
             }
 
             Text(
-                text = "Photo not clear",
+                text = s.photoNotClearHeading,
                 style = MaterialTheme.typography.headlineSmall,
                 color = ScrapColors.InkDark
             )
+
+            if (result != null) {
+                EngineSourceBadge(source = result.engineSource)
+            }
 
             Surface(
                 modifier = Modifier.fillMaxWidth(),
@@ -847,8 +991,11 @@ fun ScrapPhotoNotClearScreen(
                     )
                     Spacer(modifier = Modifier.width(10.dp))
                     Text(
-                        text = result?.unclearReason
-                            ?: "The photo is dirty, crushed or the items are overlapping, so the app is not sure. Please take the photo again, or sort the items by hand.",
+                        text = if (language == ScrapLanguage.ENGLISH) {
+                            result?.unclearReason ?: s.defaultUnclearReason
+                        } else {
+                            s.defaultUnclearReason
+                        },
                         style = MaterialTheme.typography.bodyMedium,
                         color = ScrapColors.InkDark,
                         lineHeight = 21.sp
@@ -869,7 +1016,7 @@ fun ScrapPhotoNotClearScreen(
             ) {
                 Icon(Icons.Default.CameraAlt, contentDescription = null)
                 Spacer(modifier = Modifier.width(10.dp))
-                Text("Retake Photo", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                Text(s.retakePhotoButton, fontSize = 16.sp, fontWeight = FontWeight.Bold)
             }
 
             OutlinedButton(
@@ -883,7 +1030,7 @@ fun ScrapPhotoNotClearScreen(
                 Icon(Icons.Default.PanTool, contentDescription = null, tint = ScrapColors.CautionAmber)
                 Spacer(modifier = Modifier.width(10.dp))
                 Text(
-                    text = "Sort by Hand",
+                    text = s.sortByHandButton,
                     fontSize = 16.sp,
                     fontWeight = FontWeight.Bold,
                     color = ScrapColors.CautionAmber
@@ -895,11 +1042,11 @@ fun ScrapPhotoNotClearScreen(
     if (showManualDialog) {
         AlertDialog(
             onDismissRequest = { showManualDialog = false },
-            title = { Text("Log Hand-Sorted Item", fontWeight = FontWeight.Bold) },
+            title = { Text(s.manualSortDialogTitle, fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = "Select the material you sorted by hand to save it in the digital record:",
+                        text = s.manualSortDialogPrompt,
                         fontSize = 13.sp,
                         color = ScrapColors.InkMuted
                     )
@@ -910,9 +1057,9 @@ fun ScrapPhotoNotClearScreen(
                                     ScrapRecord(
                                         material = material,
                                         statusText = if (material.isDangerous) {
-                                            "Give to person in charge"
+                                            s.statusGiveToInCharge
                                         } else {
-                                            "Sorted by hand ✓"
+                                            s.statusSorted
                                         }
                                     )
                                 )
@@ -923,7 +1070,7 @@ fun ScrapPhotoNotClearScreen(
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Text(
-                                text = (if (material.isDangerous) "⚠ " else "• ") + material.labelEn,
+                                text = (if (material.isDangerous) "⚠ " else "• ") + material.localizedName(language),
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                                 fontWeight = FontWeight.SemiBold,
                                 color = if (material.isDangerous) ScrapColors.DangerRedDark else ScrapColors.InkDark
@@ -935,7 +1082,7 @@ fun ScrapPhotoNotClearScreen(
             confirmButton = {},
             dismissButton = {
                 TextButton(onClick = { showManualDialog = false }) {
-                    Text("Cancel")
+                    Text(s.cancel)
                 }
             }
         )
@@ -956,7 +1103,7 @@ private fun decodeOrientedBitmapFromFile(file: File, maxDimension: Int): Bitmap?
     }
 }
 
-private fun decodeOrientedBitmapFromUri(context: Context, uri: Uri, maxDimension: Int): Bitmap? {
+internal fun decodeOrientedBitmapFromUri(context: Context, uri: Uri, maxDimension: Int): Bitmap? {
     return try {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
@@ -995,4 +1142,26 @@ private fun applyExifOrientation(bitmap: Bitmap, orientation: Int): Bitmap {
     }
     val matrix = Matrix().apply { postRotate(degrees) }
     return Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
+}
+
+@Composable
+private fun EngineSourceBadge(source: ScanEngineSource) {
+    val (label, bgColor, textColor) = when (source) {
+        ScanEngineSource.CLOUD_AI -> Triple("☁ Cloud AI", Color(0xFFE3F2FD), Color(0xFF0D47A1))
+        ScanEngineSource.OFFLINE_MODEL -> Triple("Offline Model", ScrapColors.ForestContainer, ScrapColors.ForestDark)
+        ScanEngineSource.DEMO -> Triple("Demo Mode", ScrapColors.CautionBg, ScrapColors.InkDark)
+    }
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = bgColor,
+        border = BorderStroke(1.dp, textColor.copy(alpha = 0.25f))
+    ) {
+        Text(
+            text = label,
+            color = textColor,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+        )
+    }
 }

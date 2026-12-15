@@ -73,21 +73,16 @@ fun ScrapHomeScreen(
         contract = ActivityResultContracts.GetContent()
     ) { uri ->
         if (uri != null) {
-            try {
-                context.contentResolver.openInputStream(uri)?.use { stream ->
-                    val bmp = BitmapFactory.decodeStream(stream)
-                    if (bmp != null) {
-                        onGalleryBitmapSelected(bmp)
-                    }
-                }
-            } catch (_: Exception) {
-                // Ignore unreadable stream gracefully
+            val bmp = decodeOrientedBitmapFromUri(context, uri, maxDimension = 1280)
+            if (bmp != null) {
+                onGalleryBitmapSelected(bmp)
             }
         }
     }
 
     val sortedCount = records.count { !it.material.isDangerous }
     val hazardCount = records.count { it.material.isDangerous }
+    val s = ScrapStrings.of(language)
 
     Scaffold(
         containerColor = ScrapColors.MintSurface,
@@ -107,9 +102,10 @@ fun ScrapHomeScreen(
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = "Scrap Sorting Helper",
+                            text = s.appName,
                             fontWeight = FontWeight.Bold,
-                            fontSize = 18.sp
+                            fontSize = 17.sp,
+                            maxLines = 1
                         )
                     }
                 },
@@ -176,14 +172,14 @@ fun ScrapHomeScreen(
                     Spacer(modifier = Modifier.height(12.dp))
 
                     Text(
-                        text = "AI-based Scrap Sorting Helper",
+                        text = s.heroTitle,
                         style = MaterialTheme.typography.headlineSmall,
                         color = ScrapColors.InkDark,
                         textAlign = TextAlign.Center
                     )
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        text = "Find the material. Get a warning for dangerous items before touching.",
+                        text = s.heroSubtitle,
                         style = MaterialTheme.typography.bodyMedium,
                         color = ScrapColors.InkMuted,
                         textAlign = TextAlign.Center
@@ -197,14 +193,14 @@ fun ScrapHomeScreen(
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         StatMiniCard(
-                            label = "Sorted Today",
+                            label = s.sortedToday,
                             value = sortedCount.toString(),
                             accent = ScrapColors.ForestPrimary,
                             bg = ScrapColors.ForestContainer.copy(alpha = 0.7f),
                             modifier = Modifier.weight(1f)
                         )
                         StatMiniCard(
-                            label = "Hazards Flagged",
+                            label = s.hazardsFlagged,
                             value = hazardCount.toString(),
                             accent = ScrapColors.DangerRed,
                             bg = ScrapColors.DangerBg,
@@ -233,7 +229,7 @@ fun ScrapHomeScreen(
                 )
                 Spacer(modifier = Modifier.width(12.dp))
                 Text(
-                    text = "Take Photo (Camera)",
+                    text = s.takePhotoCamera,
                     fontSize = 18.sp,
                     fontWeight = FontWeight.Bold
                 )
@@ -241,8 +237,8 @@ fun ScrapHomeScreen(
 
             // Secondary Actions matching Page 20 Home Screen
             HomeActionTile(
-                title = "Choose from Gallery",
-                subtitle = "Pick a scrap pile photo from your phone",
+                title = s.chooseFromGallery,
+                subtitle = s.chooseFromGallerySub,
                 icon = Icons.Default.PhotoLibrary,
                 iconBg = Color(0xFFE3F2FD),
                 iconTint = Color(0xFF1565C0),
@@ -250,8 +246,8 @@ fun ScrapHomeScreen(
             )
 
             HomeActionTile(
-                title = "Saved Records",
-                subtitle = "Digital register • ${records.size} items saved today",
+                title = s.savedRecords,
+                subtitle = s.savedRecordsSub(records.size),
                 icon = Icons.Default.History,
                 iconBg = ScrapColors.ForestContainer,
                 iconTint = ScrapColors.ForestDark,
@@ -260,8 +256,8 @@ fun ScrapHomeScreen(
             )
 
             HomeActionTile(
-                title = "How to Use & Bin Guide",
-                subtitle = "Step-by-step instructions, bin colours & safety rules",
+                title = s.howToUseGuide,
+                subtitle = s.howToUseGuideSub,
                 icon = Icons.Default.Info,
                 iconBg = ScrapColors.CautionBg,
                 iconTint = ScrapColors.CautionAmber,
@@ -288,13 +284,13 @@ fun ScrapHomeScreen(
                     Spacer(modifier = Modifier.width(10.dp))
                     Column {
                         Text(
-                            text = "The worker always takes the final decision.",
+                            text = s.workerFinalDecision,
                             style = MaterialTheme.typography.labelLarge,
                             color = ScrapColors.InkDark,
                             fontSize = 13.sp
                         )
                         Text(
-                            text = "The app never says an item is \"safe\". Signed in as ${worker.name} (${worker.role}).",
+                            text = s.neverSaysSafe(worker.name, worker.role),
                             style = MaterialTheme.typography.bodyMedium,
                             color = ScrapColors.InkMuted,
                             fontSize = 12.sp

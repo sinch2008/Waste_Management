@@ -74,6 +74,7 @@ fun ScrapSavedRecordsScreen(
     var searchQuery by remember { mutableStateOf("") }
     var filterMode by remember { mutableStateOf("ALL") } // ALL, SORTED, HAZARD
     var showAddDialog by remember { mutableStateOf(false) }
+    val s = ScrapStrings.of(language)
 
     val filtered = remember(records, searchQuery, filterMode) {
         records.filter { rec ->
@@ -106,7 +107,7 @@ fun ScrapSavedRecordsScreen(
                 },
                 title = {
                     Text(
-                        text = "Saved Records",
+                        text = s.savedRecords,
                         fontWeight = FontWeight.Bold
                     )
                 }
@@ -133,7 +134,7 @@ fun ScrapSavedRecordsScreen(
             OutlinedTextField(
                 value = searchQuery,
                 onValueChange = { searchQuery = it },
-                placeholder = { Text("Search records (e.g. Metal, Battery)...") },
+                placeholder = { Text(s.searchPlaceholder) },
                 leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
                 trailingIcon = {
                     if (searchQuery.isNotEmpty()) {
@@ -158,7 +159,7 @@ fun ScrapSavedRecordsScreen(
                 FilterChip(
                     selected = filterMode == "ALL",
                     onClick = { filterMode = "ALL" },
-                    label = { Text("All (${records.size})") },
+                    label = { Text(s.filterAll(records.size)) },
                     colors = FilterChipDefaults.filterChipColors(
                         selectedContainerColor = ScrapColors.ForestContainer,
                         selectedLabelColor = ScrapColors.ForestDark
@@ -167,7 +168,7 @@ fun ScrapSavedRecordsScreen(
                 FilterChip(
                     selected = filterMode == "SORTED",
                     onClick = { filterMode = "SORTED" },
-                    label = { Text("Sorted (${records.count { !it.material.isDangerous }})") },
+                    label = { Text(s.filterSorted(records.count { !it.material.isDangerous })) },
                     colors = FilterChipDefaults.filterChipColors(
                         selectedContainerColor = ScrapColors.ForestContainer,
                         selectedLabelColor = ScrapColors.ForestDark
@@ -176,7 +177,7 @@ fun ScrapSavedRecordsScreen(
                 FilterChip(
                     selected = filterMode == "HAZARD",
                     onClick = { filterMode = "HAZARD" },
-                    label = { Text("⚠ Hazards (${records.count { it.material.isDangerous }})") },
+                    label = { Text(s.filterHazards(records.count { it.material.isDangerous })) },
                     colors = FilterChipDefaults.filterChipColors(
                         selectedContainerColor = ScrapColors.DangerBg,
                         selectedLabelColor = ScrapColors.DangerRedDark
@@ -185,7 +186,7 @@ fun ScrapSavedRecordsScreen(
             }
 
             Text(
-                text = "Today — Digital Register (replaces paper register)",
+                text = s.registerSubtitle,
                 style = MaterialTheme.typography.labelLarge,
                 color = ScrapColors.InkMuted,
                 fontSize = 13.sp
@@ -198,7 +199,7 @@ fun ScrapSavedRecordsScreen(
                     colors = CardDefaults.cardColors(containerColor = ScrapColors.CardWhite)
                 ) {
                     Text(
-                        text = "No matching records found.",
+                        text = s.noMatchingRecords,
                         modifier = Modifier.padding(24.dp),
                         color = ScrapColors.InkMuted
                     )
@@ -224,13 +225,18 @@ fun ScrapSavedRecordsScreen(
     if (showAddDialog) {
         AlertDialog(
             onDismissRequest = { showAddDialog = false },
-            title = { Text("Add Digital Record", fontWeight = FontWeight.Bold) },
+            title = { Text(s.addRecordTitle, fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     ScrapMaterial.entries.forEach { material ->
                         Surface(
                             onClick = {
-                                onAddRecord(ScrapRecord(material = material))
+                                onAddRecord(
+                                    ScrapRecord(
+                                        material = material,
+                                        statusText = if (material.isDangerous) s.statusGiveToInCharge else s.statusSorted
+                                    )
+                                )
                                 showAddDialog = false
                             },
                             shape = RoundedCornerShape(10.dp),
@@ -238,7 +244,7 @@ fun ScrapSavedRecordsScreen(
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Text(
-                                text = (if (material.isDangerous) "⚠ " else "• ") + material.labelEn,
+                                text = (if (material.isDangerous) "⚠ " else "• ") + material.localizedName(language),
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                                 fontWeight = FontWeight.SemiBold,
                                 color = if (material.isDangerous) ScrapColors.DangerRedDark else ScrapColors.InkDark
@@ -250,7 +256,7 @@ fun ScrapSavedRecordsScreen(
             confirmButton = {},
             dismissButton = {
                 TextButton(onClick = { showAddDialog = false }) {
-                    Text("Cancel")
+                    Text(s.cancel)
                 }
             }
         )
@@ -327,8 +333,10 @@ private fun RecordRowCard(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ScrapHowToUseScreen(
+    language: ScrapLanguage = ScrapLanguage.ENGLISH,
     onBack: () -> Unit
 ) {
+    val s = ScrapStrings.of(language)
     Scaffold(
         containerColor = ScrapColors.MintSurface,
         topBar = {
@@ -340,10 +348,10 @@ fun ScrapHowToUseScreen(
                 ),
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = s.back)
                     }
                 },
-                title = { Text("How to Use & Safety Guide", fontWeight = FontWeight.Bold) }
+                title = { Text(s.guideTitle, fontWeight = FontWeight.Bold) }
             )
         }
     ) { innerPadding ->
@@ -367,14 +375,14 @@ fun ScrapHowToUseScreen(
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Text(
-                        text = "How to Scan Scrap in 4 Steps",
+                        text = s.guideStepsHeading,
                         style = MaterialTheme.typography.titleLarge,
                         color = ScrapColors.InkDark
                     )
-                    GuideStepItem("1", "Take a clear photo", "Hold your phone steady in good light above the scrap pile.")
-                    GuideStepItem("2", "Check boxes & voice alert", "Look at the material labels or tap Speak (EN/KN/HI).")
-                    GuideStepItem("3", "Stop for red warnings", "If a red box appears, DO NOT touch with bare hands. Call the person in charge.")
-                    GuideStepItem("4", "Save to digital records", "Tap Save to replace writing every item in the paper register.")
+                    GuideStepItem("1", s.step1Title, s.step1Detail)
+                    GuideStepItem("2", s.step2Title, s.step2Detail)
+                    GuideStepItem("3", s.step3Title, s.step3Detail)
+                    GuideStepItem("4", s.step4Title, s.step4Detail)
                 }
             }
 
@@ -390,15 +398,15 @@ fun ScrapHowToUseScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Text(
-                        text = "Bin Colour Guide",
+                        text = s.binGuideHeading,
                         style = MaterialTheme.typography.titleLarge,
                         color = ScrapColors.InkDark
                     )
-                    BinGuideRow("Blue Bin", "Paper & Cardboard", Color(0xFF1E88E5))
-                    BinGuideRow("Yellow Bin", "Plastic bottles, covers & containers", Color(0xFFF9A825))
-                    BinGuideRow("Grey Bin", "Metal, iron, tins & aluminium", Color(0xFF546E7A))
-                    BinGuideRow("Green Bin", "Intact Glass bottles", Color(0xFF2E7D32))
-                    BinGuideRow("Red Hazard Bin", "Broken glass, batteries, chemical bottles, medical waste — Authorised handler only!", ScrapColors.DangerRed)
+                    BinGuideRow(s.blueBin, s.blueBinDesc, Color(0xFF1E88E5))
+                    BinGuideRow(s.yellowBin, s.yellowBinDesc, Color(0xFFF9A825))
+                    BinGuideRow(s.greyBin, s.greyBinDesc, Color(0xFF546E7A))
+                    BinGuideRow(s.greenBin, s.greenBinDesc, Color(0xFF2E7D32))
+                    BinGuideRow(s.redBin, s.redBinDesc, ScrapColors.DangerRed)
                 }
             }
 
@@ -421,16 +429,13 @@ fun ScrapHowToUseScreen(
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = "Golden Safety Rules",
+                            text = s.safetyRulesHeading,
                             style = MaterialTheme.typography.titleMedium,
                             color = ScrapColors.DangerRedDark
                         )
                     }
                     Text(
-                        text = "• This app NEVER says an item is \"safe\".\n" +
-                            "• AI can make mistakes on dirty, crushed, or overlapping scrap.\n" +
-                            "• The worker always checks by eye and takes the final decision.\n" +
-                            "• Never touch broken glass, needles, batteries, or chemical bottles with bare hands.",
+                        text = s.safetyRulesBody,
                         color = ScrapColors.DangerRedDark,
                         fontSize = 13.sp,
                         lineHeight = 20.sp

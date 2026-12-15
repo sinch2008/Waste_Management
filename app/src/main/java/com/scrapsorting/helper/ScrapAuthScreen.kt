@@ -87,6 +87,7 @@ fun ScrapAuthScreen(
 
     val roles = listOf("Sorting Worker", "Centre Manager", "Collection Staff")
     val scope = rememberCoroutineScope()
+    val s = ScrapStrings.of(language)
 
     Box(
         modifier = Modifier
@@ -147,13 +148,13 @@ fun ScrapAuthScreen(
             Spacer(modifier = Modifier.height(12.dp))
 
             Text(
-                text = "Scrap Sorting Helper",
+                text = s.appName,
                 style = MaterialTheme.typography.headlineMedium,
                 color = Color.White,
                 textAlign = TextAlign.Center
             )
             Text(
-                text = "AI-Based Scrap Sorting & Safety Assistant",
+                text = s.appSubtitle,
                 style = MaterialTheme.typography.bodyMedium,
                 color = Color.White.copy(alpha = 0.85f),
                 textAlign = TextAlign.Center
@@ -181,7 +182,7 @@ fun ScrapAuthScreen(
                             .padding(4.dp)
                     ) {
                         AuthModeTab(
-                            title = "Sign In",
+                            title = s.signIn,
                             selected = !isSignUp,
                             modifier = Modifier.weight(1f),
                             onClick = {
@@ -190,7 +191,7 @@ fun ScrapAuthScreen(
                             }
                         )
                         AuthModeTab(
-                            title = "Create Account",
+                            title = s.createAccount,
                             selected = isSignUp,
                             modifier = Modifier.weight(1f),
                             onClick = {
@@ -205,7 +206,7 @@ fun ScrapAuthScreen(
                             OutlinedTextField(
                                 value = fullName,
                                 onValueChange = { fullName = it },
-                                label = { Text("Worker / Staff Name") },
+                                label = { Text(s.workerNameLabel) },
                                 leadingIcon = {
                                     Icon(Icons.Default.Person, contentDescription = null)
                                 },
@@ -217,7 +218,7 @@ fun ScrapAuthScreen(
 
                             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Text(
-                                    text = "Select Role",
+                                    text = s.selectRole,
                                     style = MaterialTheme.typography.labelLarge,
                                     color = ScrapColors.InkMuted
                                 )
@@ -244,7 +245,7 @@ fun ScrapAuthScreen(
                     OutlinedTextField(
                         value = email,
                         onValueChange = { email = it },
-                        label = { Text("Email Address") },
+                        label = { Text(s.emailLabel) },
                         placeholder = { Text("worker@scrapsorting.app") },
                         leadingIcon = { Icon(Icons.Default.Email, contentDescription = null) },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
@@ -257,7 +258,7 @@ fun ScrapAuthScreen(
                     OutlinedTextField(
                         value = password,
                         onValueChange = { password = it },
-                        label = { Text("Password") },
+                        label = { Text(s.passwordLabel) },
                         leadingIcon = { Icon(Icons.Default.Lock, contentDescription = null) },
                         trailingIcon = {
                             IconButton(onClick = { passwordVisible = !passwordVisible }) {
@@ -376,7 +377,7 @@ fun ScrapAuthScreen(
                             )
                         } else {
                             Text(
-                                text = if (isSignUp) "Create Worker Account" else "Sign In with Firebase",
+                                text = if (isSignUp) s.createWorkerAccount else s.signInWithFirebase,
                                 style = MaterialTheme.typography.labelLarge
                             )
                         }
@@ -388,7 +389,7 @@ fun ScrapAuthScreen(
                     ) {
                         HorizontalDivider(modifier = Modifier.weight(1f), color = ScrapColors.BorderSoft)
                         Text(
-                            text = "  OR  ",
+                            text = s.orDivider,
                             style = MaterialTheme.typography.bodyMedium,
                             color = ScrapColors.InkMuted
                         )
@@ -415,7 +416,7 @@ fun ScrapAuthScreen(
                         border = BorderStroke(1.5.dp, ScrapColors.ForestPrimary)
                     ) {
                         Text(
-                            text = "Continue as Demo Worker (Skip Login)",
+                            text = s.continueAsDemo,
                             color = ScrapColors.ForestPrimary,
                             style = MaterialTheme.typography.labelLarge
                         )
@@ -444,7 +445,7 @@ fun ScrapAuthScreen(
                     )
                     Spacer(modifier = Modifier.width(10.dp))
                     Text(
-                        text = "Built for SDG 12 (Responsible Consumption). Always verify materials by eye — the app never says an item is 'safe'.",
+                        text = s.authFooterNote,
                         style = MaterialTheme.typography.bodyMedium,
                         color = ScrapColors.ForestDark,
                         fontSize = 12.sp

@@ -1,8 +1,19 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
 }
+
+// Load local.properties safely (never committed to git)
+val localProps = Properties().apply {
+    val file = rootProject.file("local.properties")
+    if (file.exists()) {
+        file.inputStream().use { load(it) }
+    }
+}
+val geminiApiKey: String = localProps.getProperty("GEMINI_API_KEY", "").trim()
 
 // Automatically activates Firebase when you place google-services.json inside app/
 if (file("google-services.json").exists()) {
@@ -19,6 +30,8 @@ android {
         targetSdk = 35
         versionCode = 1
         versionName = "1.0.0"
+
+        buildConfigField("String", "GEMINI_API_KEY", "\"$geminiApiKey\"")
 
         vectorDrawables {
             useSupportLibrary = true
@@ -38,11 +51,9 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    kotlinOptions {
-        jvmTarget = "17"
-    }
     buildFeatures {
         compose = true
+        buildConfig = true
     }
     androidResources {
         noCompress += "tflite"
@@ -51,6 +62,12 @@ android {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
+    }
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
     }
 }
 
@@ -70,8 +87,9 @@ dependencies {
     implementation("androidx.compose.animation:animation")
     implementation("androidx.navigation:navigation-compose:2.8.4")
 
-    // Offline AI Inference (LiteRT / TensorFlow Lite)
-    implementation("com.google.ai.edge.litert:litert:1.4.0")
+    // Offline AI Inference (LiteRT 2.x + ML Drift GPU Accelerator — zero NNAPI)
+    implementation("com.google.ai.edge.litert:litert:2.4.2")
+    implementation("com.google.ai.edge.litert:litert-gpu:2.4.2")
 
     // Firebase (Auth, Firestore, Storage) — works as soon as google-services.json is added
     implementation(platform("com.google.firebase:firebase-bom:33.5.1"))
